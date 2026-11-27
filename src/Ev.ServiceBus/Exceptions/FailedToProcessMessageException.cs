@@ -20,4 +20,5 @@ public class FailedToProcessMessageException(
     public string? SessionId { get; } = sessionId;
     public string? HandlerName { get; } = handlerName;
     public string? IsolationKey { get; } = isolationKey;
+    internal bool DeliveryCancellationRequested { get; set; }
 }

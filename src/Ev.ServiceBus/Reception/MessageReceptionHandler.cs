@@ -101,6 +101,7 @@ public class MessageReceptionHandler
             }
             catch (Exception ex)
             {
+                var deliveryCancellationRequested = context.CancellationToken.IsCancellationRequested;
                 var executionFailedArgs = new ExecutionFailedArgs(context, ex);
                 foreach (var listener in _eventListeners)
                 {
@@ -117,7 +118,10 @@ public class MessageReceptionHandler
                     sessionId: executionContext.SessionId,
                     handlerName: executionContext.HandlerName,
                     isolationKey: executionContext.IsolationKey,
-                    ex);
+                    ex)
+                {
+                    DeliveryCancellationRequested = deliveryCancellationRequested
+                };
             }
             finally
             {
