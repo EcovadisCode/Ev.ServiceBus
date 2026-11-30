@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.8.2
+- Fixed
+  - `ServiceBusEngine.StopAll` now closes receivers before senders (#512662). Closing a processor waits for in-flight handlers, so a handler that publishes while the host stops no longer hits a closed `ServiceBusSender` (`ObjectDisposedException`). Previously senders were closed first and an in-flight handler (including its own retry publish) could fail on the disposed sender.
+  - A handler failure caused by cancellation of the delivery during host shutdown (`OperationCanceledException` with the delivery token cancelled and `IHostApplicationLifetime.ApplicationStopping` triggered) is now logged as a Warning (`MessageProcessingCanceledOnShutdown`) instead of the `FailedToProcessMessage` Error. The message is still left unsettled, so the broker redelivers it. Any other failure, including cancellations outside host shutdown such as `HttpClient` timeouts, is still logged as an Error.
+
 ## 5.8.1
 - Fixed
   - `MessageReceptionHandler` now explicitly abandons the message when cancellation is requested before the handler is invoked (#491328). Previously it returned normally, so the Azure SDK treated the message as successfully handled and, with `AutoCompleteMessages` enabled, completed (deleted) a message that was never processed. This silently lost messages during pod shutdown. The message is now abandoned (using `CancellationToken.None`, as the context token is already cancelled) so the broker redelivers it after the lock is released.

@@ -142,6 +142,8 @@ public class ServiceBusEngine
     {
         _serviceBusEngineLogger.EngineStopping();
 
+        await Task.WhenAll(_registry.GetAllReceivers().Select(receiver => receiver.CloseAsync(cancellationToken)));
+
         await Task.WhenAll(_registry.GetAllSenderClients().Select(async senderClient =>
         {
             if (senderClient.IsClosed == true)
@@ -158,8 +160,6 @@ public class ServiceBusEngine
                 _serviceBusClientManagementLogger.SenderClientFailedToClose(senderClient.EntityPath, ex);
             }
         }).ToArray());
-
-        await Task.WhenAll(_registry.GetAllReceivers().Select(o => o.CloseAsync(cancellationToken)).ToArray());
     }
 
 }

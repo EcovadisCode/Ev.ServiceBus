@@ -12,6 +12,7 @@ using Ev.ServiceBus.UnitTests.Helpers;
 using FluentAssertions;
 using FluentAssertions.Execution;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -236,6 +237,59 @@ public class ReceptionTest
         }
     }
 
+    [Theory]
+    [InlineData(true, true, LogLevel.Warning)]
+    [InlineData(true, false, LogLevel.Error)]
+    [InlineData(false, true, LogLevel.Error)]
+    [InlineData(false, false, LogLevel.Error)]
+    public async Task InFlightCancellationKeepsDeliveryUnsettledAndOnlyShutdownCancellationWarns(
+        bool hostStopping, bool cancelDelivery, LogLevel expectedLevel)
+    {
+        using var applicationStopping = new CancellationTokenSource();
+        using var delivery = new CancellationTokenSource();
+        var lifetime = new Mock<IHostApplicationLifetime>();
+        lifetime.SetupGet(host => host.ApplicationStopping).Returns(applicationStopping.Token);
+        var logger = new Mock<ILogger<LoggingExtensions.MessageProcessing>>();
+        logger.Setup(entry => entry.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var handle = new Mock<IMessageReceptionHandler<SubscribedEvent>>();
+        handle.Setup(handler => handler.Handle(It.IsAny<SubscribedEvent>(), delivery.Token)).Callback(() =>
+        {
+            if (hostStopping)
+                applicationStopping.Cancel();
+            if (cancelDelivery)
+                delivery.Cancel();
+        }).ThrowsAsync(new TaskCanceledException("In-flight cancellation"));
+        handle.Setup(handler => handler.Handle(It.IsAny<SubscribedEvent>(), CancellationToken.None)).Returns(Task.CompletedTask);
+        var composer = new Composer();
+        composer.WithAdditionalServices(services =>
+        {
+            services.RegisterServiceBusReception().FromSubscription("testTopic", "testSubscription", builder =>
+                builder.RegisterReception<SubscribedEvent, InFlightCancellationHandler>().CustomizePayloadTypeId("MyEvent"));
+            services.AddSingleton(handle.Object);
+            services.AddSingleton(lifetime.Object);
+            services.AddSingleton(logger.Object);
+        });
+        await composer.Compose();
+        var client = composer.ClientFactory.GetProcessorMock("testTopic", "testSubscription");
+        var receiver = new Mock<ServiceBusReceiver>();
+        var message = CreateSubscribedMessage();
+
+        var exception = await Assert.ThrowsAsync<FailedToProcessMessageException>(() =>
+            client.TriggerMessageReception(message, delivery.Token, receiver.Object));
+        await client.TriggerExceptionOccured(new ProcessErrorEventArgs(exception, ServiceBusErrorSource.ProcessMessageCallback,
+            "test-namespace", client.ResourceId, CancellationToken.None));
+
+        logger.Verify(entry => entry.Log(expectedLevel, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+        if (expectedLevel == LogLevel.Warning)
+            logger.Verify(entry => entry.Log(LogLevel.Error, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Never);
+        receiver.Verify(clientReceiver => clientReceiver.CompleteMessageAsync(It.IsAny<ServiceBusReceivedMessage>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        await client.TriggerMessageReception(message, CancellationToken.None);
+        handle.Verify(handler => handler.Handle(It.IsAny<SubscribedEvent>(), CancellationToken.None), Times.Once);
+    }
+
     private static async Task<(ProcessorMock Client, EventStore EventStore)> ComposeSubscribedReception()
     {
         var composer = new Composer();
@@ -431,5 +485,10 @@ public class ReceptionTest
 
             throw new ArgumentNullException();
         }
+    }
+
+    public class InFlightCancellationHandler(IMessageReceptionHandler<SubscribedEvent> handler) : IMessageReceptionHandler<SubscribedEvent>
+    {
+        public Task Handle(SubscribedEvent @event, CancellationToken cancellationToken) => handler.Handle(@event, cancellationToken);
     }
 }

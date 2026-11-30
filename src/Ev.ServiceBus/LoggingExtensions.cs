@@ -171,6 +171,13 @@ public static class LoggingExtensions
         string entityPath, Exception exception)
         => LogFailedToProcessMessage(logger, errorSource, @namespace, entityPath, exception);
 
+    private static readonly Action<ILogger, string, Exception?> LogMessageProcessingCanceledOnShutdown =
+        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(4, nameof(MessageProcessingCanceledOnShutdown)),
+            "Message processing canceled during host shutdown. EntityPath: {EVSB_EntityPath}");
+
+    internal static void MessageProcessingCanceledOnShutdown(this ILogger logger, string entityPath)
+        => LogMessageProcessingCanceledOnShutdown(logger, entityPath, null);
+
     private static readonly Action<ILogger, string?, string?, Exception?> LogIgnoreMessage =
         LoggerMessage.Define<string?, string?>(
             LogLevel.Information,

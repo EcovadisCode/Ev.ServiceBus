@@ -11,6 +11,31 @@ namespace Ev.ServiceBus.UnitTests.Core;
 public class QueueClientHandlingTest
 {
     [Fact]
+    public async Task ClosesReceiversBeforeClosingSenders()
+    {
+        var composer = new Composer();
+        composer.WithAdditionalServices(services =>
+        {
+            services.RegisterServiceBusReception().FromQueue("input", builder =>
+                builder.RegisterReception<NoiseEvent, NoiseHandler>());
+            services.RegisterServiceBusDispatch().ToQueue("output", builder =>
+                builder.RegisterDispatch<NoiseEvent>());
+        });
+
+        var provider = await composer.Compose();
+        var receiver = Assert.Single(composer.ClientFactory.GetAllProcessorMocks());
+        var sender = Assert.Single(composer.ClientFactory.GetAllSenderMocks());
+        var receiverWasClosed = false;
+        sender.Mock.Setup(client => client.CloseAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => receiverWasClosed = receiver.IsClosed)
+            .Returns(Task.CompletedTask);
+
+        await provider.SimulateStopHost(token: CancellationToken.None);
+
+        Assert.True(receiverWasClosed);
+    }
+
+    [Fact]
     public async Task ClosesTheQueueClientsProperlyOnShutdown()
     {
         var composer = new Composer();

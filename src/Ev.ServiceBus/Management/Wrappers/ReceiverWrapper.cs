@@ -8,6 +8,7 @@ using Ev.ServiceBus.Exceptions;
 using Ev.ServiceBus.Management;
 using Ev.ServiceBus.Reception;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Ev.ServiceBus;
@@ -132,7 +133,8 @@ public class ReceiverWrapper
     /// <returns></returns>
     protected async Task OnExceptionOccured(ProcessErrorEventArgs exceptionEvent)
     {
-        if (exceptionEvent.Exception is OperationCanceledException)
+        if (exceptionEvent.ErrorSource != ServiceBusErrorSource.ProcessMessageCallback &&
+            exceptionEvent.Exception is OperationCanceledException)
         {
             (_transactionManager as ICancellationAwareTransactionManager)?.OnReceiveCancelled();
             _messageProcessingLogger.LogWarning(
@@ -152,11 +154,20 @@ public class ReceiverWrapper
                    isolationKey: processException?.IsolationKey))
         {
             var processExceptionInnerException = processException is not null ? processException.InnerException! : exceptionEvent.Exception!;
-            _messageProcessingLogger.FailedToProcessMessage(
-                exceptionEvent.ErrorSource.ToString(),
-                exceptionEvent.FullyQualifiedNamespace,
-                exceptionEvent.EntityPath,
-                processExceptionInnerException);
+            if (exceptionEvent.ErrorSource == ServiceBusErrorSource.ProcessMessageCallback &&
+                processException is { DeliveryCancellationRequested: true, InnerException: OperationCanceledException } &&
+                _provider.GetService<IHostApplicationLifetime>()?.ApplicationStopping.IsCancellationRequested == true)
+            {
+                _messageProcessingLogger.MessageProcessingCanceledOnShutdown(exceptionEvent.EntityPath);
+            }
+            else
+            {
+                _messageProcessingLogger.FailedToProcessMessage(
+                    exceptionEvent.ErrorSource.ToString(),
+                    exceptionEvent.FullyQualifiedNamespace,
+                    exceptionEvent.EntityPath,
+                    processExceptionInnerException);
+            }
 
             await _onExceptionReceivedHandler(exceptionEvent);
         }
