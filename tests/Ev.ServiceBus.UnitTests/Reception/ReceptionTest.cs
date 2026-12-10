@@ -290,6 +290,120 @@ public class ReceptionTest
         handle.Verify(handler => handler.Handle(It.IsAny<SubscribedEvent>(), CancellationToken.None), Times.Once);
     }
 
+    [Theory]
+    [InlineData(LogLevel.Warning)]
+    [InlineData(LogLevel.Information)]
+    [InlineData(LogLevel.Error)]
+    public async Task FailedMessageIsLoggedAtResolvedLevelAndStaysUnsettled(LogLevel resolvedLevel)
+    {
+        var logger = CreateMessageProcessingLogger();
+        var (client, _) = await ComposeFailingReception(logger, new FailureLogLevelRule((_, _) => resolvedLevel));
+        var receiver = new Mock<ServiceBusReceiver>();
+
+        var exception = await Assert.ThrowsAsync<FailedToProcessMessageException>(() =>
+            client.TriggerMessageReception(CreateSubscribedMessage(), CancellationToken.None, receiver.Object));
+        await TriggerProcessMessageError(client, exception);
+
+        exception.FailureLogLevel.Should().Be(resolvedLevel);
+        VerifyLogged(logger, resolvedLevel, Times.Once());
+        if (resolvedLevel != LogLevel.Error)
+            VerifyLogged(logger, LogLevel.Error, Times.Never());
+        receiver.Verify(clientReceiver => clientReceiver.CompleteMessageAsync(It.IsAny<ServiceBusReceivedMessage>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FailedMessageLogLevelResolverReceivesTheMessageAndTheHandlerException()
+    {
+        MessageContext? receivedContext = null;
+        Exception? receivedException = null;
+        var rule = new FailureLogLevelRule((context, exception) =>
+        {
+            receivedContext = context;
+            receivedException = exception;
+            return LogLevel.Warning;
+        });
+        var (client, _) = await ComposeFailingReception(CreateMessageProcessingLogger(), rule);
+
+        await Assert.ThrowsAsync<FailedToProcessMessageException>(() =>
+            client.TriggerMessageReception(CreateSubscribedMessage(), CancellationToken.None));
+
+        receivedException.Should().BeOfType<ArgumentNullException>();
+        receivedContext.Should().NotBeNull();
+        receivedContext!.PayloadTypeId.Should().Be("MyEvent");
+        receivedContext.Message.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task FailedMessageIsLoggedAsErrorWhenTheResolverThrows()
+    {
+        var logger = CreateMessageProcessingLogger();
+        var rule = new FailureLogLevelRule((_, _) => throw new InvalidOperationException("Faulty resolver"));
+        var (client, _) = await ComposeFailingReception(logger, rule);
+
+        var exception = await Assert.ThrowsAsync<FailedToProcessMessageException>(() =>
+            client.TriggerMessageReception(CreateSubscribedMessage(), CancellationToken.None));
+        await TriggerProcessMessageError(client, exception);
+
+        exception.FailureLogLevel.Should().Be(LogLevel.Error);
+        VerifyLogged(logger, LogLevel.Error, Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task FailedMessageIsLoggedAsErrorWithoutAResolver()
+    {
+        var logger = CreateMessageProcessingLogger();
+        var (client, _) = await ComposeFailingReception(logger, rule: null);
+
+        var exception = await Assert.ThrowsAsync<FailedToProcessMessageException>(() =>
+            client.TriggerMessageReception(CreateSubscribedMessage(), CancellationToken.None));
+        await TriggerProcessMessageError(client, exception);
+
+        exception.FailureLogLevel.Should().Be(LogLevel.Error);
+        VerifyLogged(logger, LogLevel.Error, Times.Once());
+    }
+
+    private static Mock<ILogger<LoggingExtensions.MessageProcessing>> CreateMessageProcessingLogger()
+    {
+        var logger = new Mock<ILogger<LoggingExtensions.MessageProcessing>>();
+        logger.Setup(entry => entry.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        return logger;
+    }
+
+    private static async Task<(ProcessorMock Client, Composer Composer)> ComposeFailingReception(
+        Mock<ILogger<LoggingExtensions.MessageProcessing>> logger, FailureLogLevelRule? rule)
+    {
+        var composer = new Composer();
+        composer.WithAdditionalServices(services =>
+        {
+            services.RegisterServiceBusReception().FromSubscription("testTopic", "testSubscription", builder =>
+                builder.RegisterReception<SubscribedEvent, FailingEventHandler>().CustomizePayloadTypeId("MyEvent"));
+            services.AddSingleton(logger.Object);
+            if (rule != null)
+                services.AddSingleton(rule);
+        });
+        if (rule != null)
+            composer.WithAdditionalOptions(builder => builder.WithFailedMessageLogLevelResolver<RuleBasedLogLevelResolver>());
+
+        await composer.Compose();
+        return (composer.ClientFactory.GetProcessorMock("testTopic", "testSubscription"), composer);
+    }
+
+    private static Task TriggerProcessMessageError(ProcessorMock client, Exception exception)
+        => client.TriggerExceptionOccured(new ProcessErrorEventArgs(exception, ServiceBusErrorSource.ProcessMessageCallback,
+            "test-namespace", client.ResourceId, CancellationToken.None));
+
+    private static void VerifyLogged(Mock<ILogger<LoggingExtensions.MessageProcessing>> logger, LogLevel level, Times times)
+        => logger.Verify(entry => entry.Log(level, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), times);
+
+    public sealed record FailureLogLevelRule(Func<MessageContext, Exception, LogLevel> Resolve);
+
+    public class RuleBasedLogLevelResolver(FailureLogLevelRule rule) : IFailedMessageLogLevelResolver
+    {
+        public LogLevel ResolveLogLevel(MessageContext context, Exception exception) => rule.Resolve(context, exception);
+    }
+
     private static async Task<(ProcessorMock Client, EventStore EventStore)> ComposeSubscribedReception()
     {
         var composer = new Composer();

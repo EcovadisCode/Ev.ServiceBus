@@ -160,16 +160,43 @@ public static class LoggingExtensions
     public static void MessageExecutionCompleted(this ILogger logger, long executionDuration)
         => LogMessageExecutionCompleted(logger, executionDuration, default);
 
+    private static readonly EventId FailedToProcessMessageEventId = new(3, "MessageProcessing");
+
+    private const string FailedToProcessMessageTemplate =
+        "Failed to process message Error Source: {EVSB_ErrorSource}, Namespace :{EVSB_Namespace} , EntityPath : {EVSB_EntityPath}";
+
     private static readonly Action<ILogger, string, string, string, Exception> LogFailedToProcessMessage =
         LoggerMessage.Define<string, string, string>(
             LogLevel.Error,
-            new EventId(3, "MessageProcessing"),
-            "Failed to process message Error Source: {EVSB_ErrorSource}, Namespace :{EVSB_Namespace} , EntityPath : {EVSB_EntityPath}"
+            FailedToProcessMessageEventId,
+            FailedToProcessMessageTemplate
         );
 
     public static void FailedToProcessMessage(this ILogger logger, string errorSource, string @namespace,
         string entityPath, Exception exception)
         => LogFailedToProcessMessage(logger, errorSource, @namespace, entityPath, exception);
+
+    /// <summary>
+    /// Logs the same entry as <see cref="FailedToProcessMessage(ILogger, string, string, string, Exception)"/> at the given level.
+    /// </summary>
+    public static void FailedToProcessMessage(this ILogger logger, LogLevel logLevel, string errorSource, string @namespace,
+        string entityPath, Exception exception)
+    {
+        if (logLevel == LogLevel.Error)
+        {
+            LogFailedToProcessMessage(logger, errorSource, @namespace, entityPath, exception);
+            return;
+        }
+
+        logger.Log(logLevel, FailedToProcessMessageEventId, exception, FailedToProcessMessageTemplate, errorSource, @namespace, entityPath);
+    }
+
+    private static readonly Action<ILogger, string, Exception?> LogFailedToResolveFailureLogLevel =
+        LoggerMessage.Define<string>(LogLevel.Error, new EventId(5, nameof(FailedToResolveFailureLogLevel)),
+            "Failed to resolve the log level of a failed message with {EVSB_LogLevelResolver}; the failure is logged as an Error");
+
+    internal static void FailedToResolveFailureLogLevel(this ILogger logger, string resolverName, Exception exception)
+        => LogFailedToResolveFailureLogLevel(logger, resolverName, exception);
 
     private static readonly Action<ILogger, string, Exception?> LogMessageProcessingCanceledOnShutdown =
         LoggerMessage.Define<string>(LogLevel.Warning, new EventId(4, nameof(MessageProcessingCanceledOnShutdown)),

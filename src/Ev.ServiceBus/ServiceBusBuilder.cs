@@ -49,4 +49,17 @@ public class ServiceBusBuilder
         Services.Replace(new ServiceDescriptor(typeof(IMessagePayloadSerializer), typeof(TMessagePayloadSerializer), ServiceLifetime.Singleton));
         return this;
     }
+
+    /// <summary>
+    /// Defines a resolver that decides the level at which a message whose processing failed is logged.
+    /// Without one, every failure is logged as an Error.
+    /// </summary>
+    /// <typeparam name="TResolver"></typeparam>
+    /// <returns></returns>
+    public ServiceBusBuilder WithFailedMessageLogLevelResolver<TResolver>()
+        where TResolver : class, IFailedMessageLogLevelResolver
+    {
+        Services.Replace(new ServiceDescriptor(typeof(IFailedMessageLogLevelResolver), typeof(TResolver), ServiceLifetime.Scoped));
+        return this;
+    }
 }

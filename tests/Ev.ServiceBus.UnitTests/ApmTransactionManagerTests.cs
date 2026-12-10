@@ -107,6 +107,28 @@ public sealed class ApmTransactionManagerTests : IDisposable
     }
 
     [Fact]
+    public void ShouldSuppressError_WithDowngradedFailure_SuppressesEveryErrorOfTheTransaction()
+    {
+        ApmTransactionManager.TrackDowngradedFailureForTests("tx-race");
+
+        var spanError = ApmTransactionManager.ShouldSuppressError("tx-race", "Some.ConflictException", "some.handler");
+        var transactionError = ApmTransactionManager.ShouldSuppressError("tx-race", "Ev.ServiceBus.Exceptions.FailedToProcessMessageException", "some.culprit");
+
+        Assert.True(spanError);
+        Assert.True(transactionError);
+    }
+
+    [Fact]
+    public void ShouldSuppressError_WithDowngradedFailureOfAnotherTransaction_ReturnsFalse()
+    {
+        ApmTransactionManager.TrackDowngradedFailureForTests("tx-race");
+
+        var result = ApmTransactionManager.ShouldSuppressError("tx-other", "Some.ConflictException", "some.handler");
+
+        Assert.False(result);
+    }
+
+    [Fact]
     public void ShouldSuppressError_WhenCapExceeded_CulpritPathStillSuppresses()
     {
         // Simulate the cap-exceeded scenario: OnReceiveCancelled stops tracking IDs once the

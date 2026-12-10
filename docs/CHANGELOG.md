@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.9.0
+- Added
+  - `IFailedMessageLogLevelResolver`, registered with `ServiceBusBuilder.WithFailedMessageLogLevelResolver<TResolver>()`, lets the consuming service decide the level at which a failed message is logged (#518781). `FailedToProcessMessage` keeps its event id and message template but is written at the resolved level, and with `Ev.ServiceBus.Apm` a failure resolved below Error is not recorded as an APM error. Settlement does not change: the message is still left unsettled and redelivered. Without a resolver every failure is still logged as an Error. See "Choosing the log level of a failed message" in `AdvancedScenarios.md`.
+  - `FailedToProcessMessageException.FailureLogLevel` exposes the resolved level.
+
 ## 5.8.2
 - Fixed
   - `ServiceBusEngine.StopAll` now closes receivers before senders (#512662). Closing a processor waits for in-flight handlers, so a handler that publishes while the host stops no longer hits a closed `ServiceBusSender` (`ObjectDisposedException`). Previously senders were closed first and an in-flight handler (including its own retry publish) could fail on the disposed sender.

@@ -120,7 +120,8 @@ public class MessageReceptionHandler
                     isolationKey: executionContext.IsolationKey,
                     ex)
                 {
-                    DeliveryCancellationRequested = deliveryCancellationRequested
+                    DeliveryCancellationRequested = deliveryCancellationRequested,
+                    FailureLogLevel = ResolveFailureLogLevel(context, ex),
                 };
             }
             finally
@@ -134,6 +135,26 @@ public class MessageReceptionHandler
                 await listener.OnExecutionSuccess(executionSucceededArgs);
             }
             _logger.MessageExecutionCompleted(sw.ElapsedMilliseconds);
+        }
+    }
+
+    private LogLevel ResolveFailureLogLevel(MessageContext context, Exception exception)
+    {
+        var resolver = _provider.GetService<IFailedMessageLogLevelResolver>();
+        if (resolver == null)
+        {
+            return LogLevel.Error;
+        }
+
+        try
+        {
+            return resolver.ResolveLogLevel(context, exception);
+        }
+        catch (Exception resolverException)
+        {
+            // The message failure itself is still logged as an Error, so a faulty resolver cannot hide it.
+            _logger.FailedToResolveFailureLogLevel(resolver.GetType().Name, resolverException);
+            return LogLevel.Error;
         }
     }
 
