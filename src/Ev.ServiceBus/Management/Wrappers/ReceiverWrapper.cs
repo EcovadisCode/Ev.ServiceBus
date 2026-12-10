@@ -163,6 +163,7 @@ public class ReceiverWrapper
             else
             {
                 _messageProcessingLogger.FailedToProcessMessage(
+                    processException?.FailureLogLevel ?? LogLevel.Error,
                     exceptionEvent.ErrorSource.ToString(),
                     exceptionEvent.FullyQualifiedNamespace,
                     exceptionEvent.EntityPath,

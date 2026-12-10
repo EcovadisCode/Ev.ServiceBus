@@ -138,6 +138,34 @@ public class ServiceBusEventListener : IServiceBusEventListener
 }
 ```
 
+## Choosing the log level of a failed message
+
+By default, a message whose processing fails is logged as an Error (`FailedToProcessMessage`). Some failures are expected and settle on their own when the message is redelivered, for example two messages for the same entity processed in parallel, where one loses an optimistic-concurrency race. To log those at a lower level, register a resolver:
+
+```csharp
+public void ConfigureServices(IServiceCollection services)
+{
+    services.AddServiceBus(settings => {
+        settings.WithConnection(serviceBusConnectionString);
+    })
+    .WithFailedMessageLogLevelResolver<LostRaceLogLevelResolver>();
+}
+
+public class LostRaceLogLevelResolver : IFailedMessageLogLevelResolver
+{
+    public LogLevel ResolveLogLevel(MessageContext context, Exception exception)
+        => exception is DbUpdateConcurrencyException && context.Message.DeliveryCount < 5
+            ? LogLevel.Warning
+            : LogLevel.Error;
+}
+```
+
+- The resolver runs once per failure, in the message's DI scope (it is registered as scoped). It receives the message context, including `Message.DeliveryCount`, and the exception thrown while processing it.
+- Only the log level changes. The message is settled as without a resolver: it is left unsettled, so the broker redelivers it or, after `MaxDeliveryCount` deliveries, moves it to the dead-letter queue. Return `LogLevel.Error` for failures that are not expected to settle, so the last deliveries of a message are still visible.
+- With `Ev.ServiceBus.Apm`, a failure logged below Error is not recorded as an APM error.
+- If the resolver throws, the failure is logged as an Error, together with the resolver's exception.
+- A cancellation during host shutdown is always logged as a Warning, whatever the resolver returns.
+
 ## Async Api schema generation with Saunter
 
 With `Ev.ServiceBus.AsyncApi` package, you can populate your AsyncApi schema 
